@@ -13,6 +13,9 @@ class UsuarioRepository:
     def get(self, user_id: UUID) -> Usuario | None:
         return self.db.get(Usuario, user_id)
 
+    def get_for_update(self, user_id: UUID) -> Usuario | None:
+        return self.db.get(Usuario, user_id, with_for_update=True, populate_existing=True)
+
     def by_email(self, email: str) -> Usuario | None:
         return self.db.scalar(select(Usuario).where(func.lower(func.trim(Usuario.email)) == email.strip().lower()))
 

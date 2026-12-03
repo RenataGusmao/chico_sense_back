@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hmac
 from uuid import UUID
 
 import jwt
@@ -9,6 +10,7 @@ from app.core.config import settings
 
 password_hasher = PasswordHash.recommended()
 DUMMY_HASH = password_hasher.hash("dummy-password-for-timing-only")
+MFA_TOKEN_SECONDS = 300
 
 
 def hash_password(password: str) -> str:
@@ -32,22 +34,46 @@ def _signing_key() -> str:
 
 
 def create_access_token(user_id: UUID) -> str:
+    return _create_token(user_id, "chicosense-api", "access",
+                         settings.access_token_expire_minutes * 60, amr=["pwd", "otp"])
+
+
+def _create_token(user_id: UUID, audience: str, purpose: str, seconds: int, **claims) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user_id), "iat": now,
-         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
-         "iss": "chicosense-api", "aud": "chicosense-api", "type": "access"},
+        {"sub": str(user_id), "iat": now, "exp": now + timedelta(seconds=seconds),
+         "iss": "chicosense-api", "aud": audience, "type": purpose, **claims},
         _signing_key(), algorithm="HS256",
     )
 
 
 def decode_access_token(token: str) -> UUID:
+    user_id, payload = _decode_token(token, "chicosense-api", "access")
+    if payload.get("amr") != ["pwd", "otp"]:
+        raise jwt.InvalidTokenError("MFA required")
+    return user_id
+
+
+def mfa_password_binding(password_hash: str) -> str:
+    return hmac.digest(_signing_key().encode(), ("mfa:" + password_hash).encode(), "sha256").hex()
+
+
+def create_mfa_token(user_id: UUID, step: str, password_hash: str) -> str:
+    return _create_token(user_id, "chicosense-mfa", step, MFA_TOKEN_SECONDS,
+                         pwd_binding=mfa_password_binding(password_hash))
+
+
+def decode_mfa_token(token: str, step: str) -> tuple[UUID, dict]:
+    return _decode_token(token, "chicosense-mfa", step)
+
+
+def _decode_token(token: str, audience: str, purpose: str) -> tuple[UUID, dict]:
     payload = jwt.decode(token, _signing_key(), algorithms=["HS256"],
-                         audience="chicosense-api", issuer="chicosense-api",
+                         audience=audience, issuer="chicosense-api",
                          options={"require": ["sub", "iat", "exp", "iss", "aud", "type"]})
-    if payload["type"] != "access":
+    if payload["type"] != purpose:
         raise jwt.InvalidTokenError("Invalid token type")
     try:
-        return UUID(payload["sub"])
+        return UUID(payload["sub"]), payload
     except (ValueError, TypeError, AttributeError) as exc:
         raise jwt.InvalidTokenError("Invalid subject") from exc

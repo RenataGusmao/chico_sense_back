@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, Index, func
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Index, false, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +30,17 @@ class Usuario(ModelBase, Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     senha_hash: Mapped[str | None] = mapped_column(String(255))
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Autenticacao multifator (MFA)
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+
+    mfa_secret: Mapped[str | None] = mapped_column(Text)
+    mfa_last_counter: Mapped[int | None] = mapped_column(BigInteger)
+    mfa_failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    mfa_attempts_reset_at: Mapped[int | None] = mapped_column(BigInteger)
+
     perfil_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("perfis.id"),
