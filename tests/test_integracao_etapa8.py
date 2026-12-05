@@ -7,6 +7,8 @@ from uuid import UUID,uuid4
 import io,json,logging
 import httpx
 import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
 from alembic.config import Config
 from alembic import command
 from sqlalchemy import select,func
@@ -23,6 +25,8 @@ from app.modules.integracoes.thingspeak.schemas import ThingSpeakChannelConfig,T
 from app.modules.integracoes.thingspeak.service import ThingSpeakService
 from app.modules.monitoramento.historico_routes import thingspeak_service
 from app.core.security import hash_password
+from app.core.config import settings
+from app.modules.auth.mfa import load_totp, mfa_cipher
 from tests.test_monitoramento_sessoes import world,BASE,stamp,config_body,start_body,count
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -53,6 +57,7 @@ def integrated(world,monkeypatch):
     from app.models.logistica import Caixa
     from app.models.integracoes import LeituraExterna
     w=world
+    monkeypatch.setattr(settings, "mfa_encryption_key", SecretStr(Fernet.generate_key().decode()))
     from app.models.parceiro_comercial import ParceiroComercial
     ParceiroComercial.__table__.create(w['db'].get_bind())
     w['db'].add(ParceiroComercial(transportadora_id=w['transport'].id,empresa_id=w['producer'].id,
@@ -98,7 +103,13 @@ def test_fluxo_integrado_ponta_a_ponta_etapa8(integrated):
     for role in ('OPERADOR','GESTOR','CONSULTA'):
         login=client.post('/api/v1/auth/login',json={'email':w['users'][role].email,'senha':'ChicoSense-stage8-fixture-only!'})
         assert login.status_code==200,login.text
-        auth[role]={'Authorization':'Bearer '+login.json()['access_token']}
+        challenge = {'Authorization': 'Bearer ' + login.json()['mfa_token']}
+        assert client.post('/api/v1/auth/mfa/setup', headers=challenge).status_code == 200
+        user = w['users'][role]
+        totp = load_totp(mfa_cipher(), user.id, user.mfa_secret)
+        activated = client.post('/api/v1/auth/mfa/activate', headers=challenge, json={'codigo': totp.now()})
+        assert activated.status_code == 200, activated.text
+        auth[role]={'Authorization':'Bearer '+activated.json()['access_token']}
         assert call('GET','/api/v1/auth/me',role=role)['perfil']==role
     trip=call('POST','/api/v1/viagens',dict(transportadora_id=str(w['transport'].id),veiculo_id=str(w['trip'].veiculo_id),
         motorista_id=str(w['trip'].motorista_id),origem='Petrolina hipotetica',destino='Destino didatico',saida_em=BASE.isoformat()),expected=201)
@@ -178,10 +189,13 @@ def test_entire_migration_chain_compiles_postgresql_offline(monkeypatch):
     sql=output.getvalue()
     for name in Base.metadata.tables: assert 'CREATE TABLE '+name+' (' in sql
     assert '20261028_0010_exaustao_virtual' in sql and 'JSONB' in sql
+    assert 'ALTER TABLE usuarios ADD COLUMN mfa_enabled BOOLEAN DEFAULT false NOT NULL' in sql
+    assert 'ALTER TABLE usuarios ADD COLUMN mfa_last_counter BIGINT' in sql
     assert "WHERE estado = 'EM_EXECUCAO'" in sql
     assert sql.count('CREATE TABLE')==len(Base.metadata.tables)+1  # Includes alembic_version.
     down=io.StringIO(); config.output_buffer=down
     command.downgrade(config,'head:base',sql=True)
+    assert 'ALTER TABLE usuarios DROP COLUMN mfa_secret' in down.getvalue()
     for name in Base.metadata.tables: assert 'DROP TABLE '+name+';' in down.getvalue()
 
 

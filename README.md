@@ -41,9 +41,37 @@ Rotas HTTP → serviços de aplicação/autorização → repositories → SQLAl
 
 ## Autenticação e permissões
 
-POST /api/v1/auth/login recebe email/senha em JSON e retorna access_token,
-token_type=bearer e expires_in. GET /api/v1/auth/me informa perfil e vínculos.
-Nas operações privadas: Authorization: Bearer <token-retornado-pelo-login>.
+O login com e-mail e senha inicia um desafio MFA de cinco minutos. O campo
+`next_step` informa se a conta precisa configurar o autenticador (`mfa_setup`)
+ou apenas fornecer o código atual (`mfa_verify`).
+
+1. Envie `{"email":"aluno@example.com","senha":"<senha>"}` para `POST /api/v1/auth/login`.
+2. Use `Authorization: Bearer <mfa_token>` nas rotas de MFA. Na primeira
+   autenticação, chame `POST /api/v1/auth/mfa/setup` e exiba o campo `qr_code` como
+   origem de uma imagem. Escaneie o QR Code no aplicativo autenticador.
+3. Envie `{"codigo":"<seis dígitos>"}` para `POST /api/v1/auth/mfa/activate` na
+   primeira autenticação ou para `POST /api/v1/auth/mfa/verify` nas seguintes.
+   A resposta contém `access_token`, `token_type` e `expires_in`.
+4. Use `Authorization: Bearer <access_token>` nas rotas privadas. Consulte
+   `GET /api/v1/auth/me` para obter perfil e vínculos.
+
+Configure `MFA_ENCRYPTION_KEY` com uma chave Fernet persistente e distinta de
+`SECRET_KEY`. O comando abaixo gera a chave e atribui o valor à sessão local
+do PowerShell sem imprimi-lo. Para reutilizar a chave após encerrar a sessão,
+defina o mesmo valor em um gerenciador de segredos ou no `.env` local.
+
+```powershell
+$env:MFA_ENCRYPTION_KEY = .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+No Swagger (`/docs`), use `MfaBearer` para o desafio temporário e `HTTPBearer`
+para o JWT de acesso. O QR Code contém o segredo de configuração. Abra o valor
+`data:image/png;base64,...` localmente e escaneie-o no Microsoft Authenticator
+em **Adicionar conta → Outra conta**.
+
+O código vale no intervalo atual de 30 segundos e só pode ser usado uma vez.
+Cinco falhas na janela de cinco minutos retornam `429` com `Retry-After`.
+JWTs anteriores à adoção do MFA exigem novo login.
 Não há cadastro público, refresh ou logout implementados.
 
 | Operação | ADMIN | GESTOR | OPERADOR | CONSULTA |
@@ -155,7 +183,7 @@ Prefixo funcional: /api/v1. API informa versão 0.1.0; as etapas não criaram ou
 
 | Finalidade | Método e caminho |
 |---|---|
-| Login / identidade | POST /api/v1/auth/login; GET /api/v1/auth/me |
+| Login / identidade | POST /api/v1/auth/login; POST /api/v1/auth/mfa/{setup,activate,verify}; GET /api/v1/auth/me |
 | Produtos | GET/POST /api/v1/produtos |
 | Viagens / cargas | GET/POST /api/v1/viagens; GET/POST /api/v1/viagens/{viagem_id}/cargas |
 | Consultar carga / viagem | GET /api/v1/cargas/{carga_id}; GET /api/v1/viagens/{viagem_id} |
@@ -184,7 +212,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 # Em ambiente novo, crie .env a partir de .env.example, sem sobrescrever outro .env.
-# Defina DATABASE_URL local e SECRET_KEY próprio com pelo menos 32 caracteres.
+# Defina DATABASE_URL local, SECRET_KEY com pelo menos 32 bytes e MFA_ENCRYPTION_KEY.
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
@@ -193,7 +221,7 @@ local. Não use credenciais de produção para demonstração. .env.example cont
 somente placeholders; substitua SECRET_KEY inseguro antes de usar autenticação.
 Não versionar .env, senha de setup, token JWT, chave de canal ou DSN real.
 
-Variáveis: APP_NAME, APP_ENV, DEBUG, DATABASE_URL, SECRET_KEY,
+Variáveis: APP_NAME, APP_ENV, DEBUG, DATABASE_URL, SECRET_KEY, MFA_ENCRYPTION_KEY,
 ACCESS_TOKEN_EXPIRE_MINUTES e THINGSPEAK_BASE_URL/CHANNEL_ID/READ_API_KEY/
 TIMEOUT_SECONDS/FIELD_MAPPING_JSON (estas últimas com o prefixo THINGSPEAK_).
 Use DEBUG=false fora do desenvolvimento. READ_API_KEY é opcional para canal público;
@@ -219,7 +247,7 @@ python -m alembic upgrade head
 python -B -m pytest -q -rs -p no:cacheprovider
 ```
 
-Head única: **20261028_0010_exaustao_virtual**, encadeada à base 20260930_0001.
+Head única: **54205b922c9d**, sucessora de **20261124_0011_parceiros**.
 Não alterar revisões históricas já aplicadas. Alembic autogenerate pode propor uma
 recriação redundante do índice funcional de e-mail por trim/TRIM(BOTH FROM);
 revise manualmente. O teste de catálogo confirma equivalência e unicidade sem
@@ -260,7 +288,7 @@ inclusão explícita. Reiniciar/republicar o processo após mudar a variável.
 `allow_credentials=True` permanece; métodos e headers continuam permitidos pelo
 middleware existente, incluindo GET/POST/OPTIONS e Content-Type/Authorization.
 Preflight não autentica o usuário: as requisições efetivas continuam sujeitas a
-JWT, perfil e escopo empresarial. Não há alteração nas regras de login.
+JWT, perfil e escopo empresarial.
 
 Não há frontend nesta entrega, dashboard agregador, refresh JWT, CRUD de sensores
 ou identidade de máquina. Provisionamento de sensores/mapping, calibração, validade

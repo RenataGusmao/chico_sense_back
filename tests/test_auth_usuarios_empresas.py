@@ -3,6 +3,8 @@ from uuid import uuid4
 
 import jwt
 import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session
@@ -35,6 +37,7 @@ def db():
 @pytest.fixture
 def client(db, monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "test-only-signing-key-never-use-in-production")
+    monkeypatch.setattr(settings, "mfa_encryption_key", SecretStr(Fernet.generate_key().decode()))
     application = create_app()
     def override():
         yield db
@@ -104,7 +107,8 @@ def test_valid_login(client, admin):
     response = client.post("/api/v1/auth/login", json={"email": "ADMIN@EXAMPLE.COM", "senha": PASSWORD})
     assert response.status_code == 200
     assert response.json()["token_type"] == "bearer"
-    assert decode_access_token(response.json()["access_token"]) == admin.id
+    assert response.json()["next_step"] == "mfa_setup"
+    assert "access_token" not in response.json()
 
 
 @pytest.mark.parametrize("email,password", [("missing@example.com", PASSWORD), ("admin@example.com", "wrong")])

@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     )
     secret_key: str = Field(default="change-this-secret-key", alias="SECRET_KEY")
     access_token_expire_minutes: int = Field(default=30, gt=0, alias="ACCESS_TOKEN_EXPIRE_MINUTES")
+    mfa_encryption_key: SecretStr | None = Field(default=None, alias="MFA_ENCRYPTION_KEY")
     cors_allowed_origins: list[str] = Field(default_factory=list, alias="CORS_ALLOWED_ORIGINS")
     thingspeak_base_url: str = Field(default="https://api.thingspeak.com", alias="THINGSPEAK_BASE_URL")
     thingspeak_channel_id: str | None = Field(default=None, alias="THINGSPEAK_CHANNEL_ID")
