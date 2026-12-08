@@ -72,6 +72,8 @@ em **Adicionar conta → Outra conta**.
 O código vale no intervalo atual de 30 segundos e só pode ser usado uma vez.
 Cinco falhas na janela de cinco minutos retornam `429` com `Retry-After`.
 JWTs anteriores à adoção do MFA exigem novo login.
+O fluxo de recuperação, os campos adicionais da ativação e a configuração de
+proxy para o limite de login estão no [guia de recuperação do MFA](docs/chicosense/mfa-recuperacao.md).
 Não há cadastro público, refresh ou logout implementados.
 
 | Operação | ADMIN | GESTOR | OPERADOR | CONSULTA |
