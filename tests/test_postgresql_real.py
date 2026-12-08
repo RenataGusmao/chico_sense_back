@@ -3,6 +3,8 @@
 Skipped without all three safety opt-ins. Collection/skip is not PostgreSQL validation.
 """
 from decimal import Decimal
+from hashlib import sha256
+from secrets import token_urlsafe
 from uuid import UUID,uuid4
 import pytest
 import sqlalchemy as sa
@@ -23,6 +25,9 @@ from app.models.analises_etileno import AnaliseEtileno
 from app.models.preventivo import AvaliacaoPreventiva,AlertaSessao,DecisaoAlerta
 from app.models.monitoramento import Alerta
 from app.models.exaustao_simulada import IntervencaoSimulada,AcaoIntervencao
+from app.models.auth import MfaRecoveryEvent
+from app.models.usuario import Usuario
+from app.modules.auth import rate_limit
 
 
 @pytest.fixture(scope='module')
@@ -56,6 +61,73 @@ def total(w,model,condition=None):
 def ok(response,status=200):
     assert response.status_code==status,response.text
     return response.json()
+
+
+def test_pg_recovery_code_has_one_concurrent_consumer(pg, monkeypatch):
+    from cryptography.fernet import Fernet
+    from pydantic import SecretStr
+    from app.core.config import settings
+    from app.core.security import create_access_token, hash_password
+
+    monkeypatch.setattr(settings, "mfa_encryption_key", SecretStr(Fernet.generate_key().decode()))
+    monkeypatch.setattr(rate_limit, "_database_seconds", lambda _: 125)
+    password = token_urlsafe(16)
+    code = token_urlsafe(16)
+    user = pg['db'].get(Usuario, pg['users']['ADMIN'].id)
+    user.senha_hash = hash_password(password)
+    user.mfa_enabled = True
+    user.mfa_secret = "discarded-test-ciphertext"
+    digest = sha256(code.encode()).hexdigest()
+    user.mfa_recovery_hashes = [digest]
+    pg['db'].commit()
+    previous = {"Authorization": "Bearer " + create_access_token(user.id)}
+    path = '/api/v1/auth'
+    login = ok(pg['client'].post(path + '/login', json={'email': user.email, 'senha': password}))
+    challenge = {'Authorization': 'Bearer ' + login['mfa_token']}
+
+    def redeem():
+        return pg['client'].post(path + '/mfa/recovery', headers=challenge, json={'codigo': code})
+
+    responses = race(pg, redeem, redeem)
+    assert sorted(response.status_code for response in responses) == [200, 401]
+    assert pg['client'].get(path + '/me', headers=previous).status_code == 401
+    with Session(pg['engine']) as db:
+        recovered = db.get(Usuario, user.id)
+        assert recovered.auth_version == 1 and recovered.mfa_secret is None and recovered.mfa_recovery_hashes == []
+        assert db.scalar(sa.select(sa.func.count()).select_from(MfaRecoveryEvent)
+                         .where(MfaRecoveryEvent.event == 'recovery_started')) == 1
+
+
+def test_pg_login_budget_is_shared_across_connections(pg, monkeypatch):
+    monkeypatch.setattr(rate_limit, "_database_seconds", lambda _: 125)
+    monkeypatch.setitem(rate_limit.LIMITS, "login", (60, 18, 1))
+
+    def invalid_login():
+        return pg['client'].post('/api/v1/auth/login', json={'email': 'nobody@example.com', 'senha': 'wrong'})
+
+    results = race(pg, invalid_login, invalid_login)
+    assert sorted(r.status_code for r in results) == [401, 429]
+    assert next(r for r in results if r.status_code == 429).headers['retry-after'] == '55'
+
+
+def test_pg_recovery_migration_preserves_legacy_user_and_other_data(pg_database):
+    d = pg_database
+    previous = '54205b922c9d'
+    d.migrate('downgrade', previous)
+    user_id, profile_id = uuid4(), uuid4()
+    d.connection.execute(sa.text("INSERT INTO perfis (id,nome) VALUES (:id,'Perfil legado MFA')"), {'id': profile_id})
+    d.connection.execute(sa.text("""INSERT INTO usuarios (id,nome,email,ativo,perfil_id,mfa_enabled,mfa_secret)
+         VALUES (:id,'Legado MFA','legacy-recovery@example.com',true,:profile,true,'ciphertext-fixture')"""),
+         {'id': user_id, 'profile': profile_id})
+    read = sa.text("SELECT perfil_id, ativo, mfa_enabled, mfa_secret FROM usuarios WHERE id=:id")
+    before = d.connection.execute(read, {'id': user_id}).one()
+    d.connection.commit()
+    d.migrate('upgrade', HEAD)
+    assert d.connection.execute(read, {'id': user_id}).one() == before
+    assert d.connection.execute(sa.text("SELECT auth_version, mfa_recovery_pending, mfa_recovery_hashes FROM usuarios WHERE id=:id"),
+                                {'id': user_id}).one() == (0, False, None)
+    assert d.connection.scalar(sa.text("SELECT nome FROM perfis WHERE id=:id"), {'id': profile_id}) == 'Perfil legado MFA'
+    d.connection.commit()
 
 
 def test_pg_01_complete_migration_downgrade_upgrade(pg_database):

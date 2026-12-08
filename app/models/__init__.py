@@ -6,10 +6,13 @@ from app.models.logistica import Caixa, Carga, Motorista, Veiculo, Viagem
 from app.models.monitoramento import Alerta, Ocorrencia
 from app.models.produto import ParametroProduto, Produto
 from app.models.usuario import EmpresaUsuario, Perfil, Usuario
+from app.models.auth import AuthAttempt, MfaRecoveryEvent
 
 from app.models.sessoes_monitoramento import CargaMonitoramento, SessaoMonitoramento, EventoMonitoramento
 
 __all__ = [
+    "AuthAttempt",
+    "MfaRecoveryEvent",
     "CargaMonitoramento",
     "SessaoMonitoramento",
     "EventoMonitoramento",

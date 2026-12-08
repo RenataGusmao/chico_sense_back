@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token, decode_access_token
 from app.main import create_app
 from app.models.usuario import Usuario, Perfil, EmpresaUsuario
+from app.models.auth import AuthAttempt, MfaRecoveryEvent
 from app.models.empresa import Empresa
 from app.schemas.usuarios import UsuarioCreate
 from app.services.usuarios import UsuarioService
@@ -27,7 +28,7 @@ PASSWORD = "test-only-password-123"
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    for model in (Perfil, Usuario, Empresa, EmpresaUsuario):
+    for model in (Perfil, Usuario, Empresa, EmpresaUsuario, AuthAttempt, MfaRecoveryEvent):
         model.__table__.create(engine)
     with Session(engine) as session:
         yield session

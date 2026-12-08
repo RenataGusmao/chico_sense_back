@@ -22,7 +22,8 @@ from app.repositories.usuarios import UsuarioRepository
 def client(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "test-only-signing-key-never-use-in-production")
     users = {
-        role: SimpleNamespace(id=uuid4(), ativo=True, perfil=SimpleNamespace(nome=role))
+        role: SimpleNamespace(id=uuid4(), ativo=True, auth_version=0, mfa_recovery_pending=False,
+                              perfil=SimpleNamespace(nome=role))
         for role in ("ADMIN", "CONSULTA")
     }
     monkeypatch.setattr(UsuarioRepository, "get", lambda self, id: next(
