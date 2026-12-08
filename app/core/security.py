@@ -33,9 +33,9 @@ def _signing_key() -> str:
     return settings.secret_key
 
 
-def create_access_token(user_id: UUID) -> str:
+def create_access_token(user_id: UUID, auth_version: int = 0) -> str:
     return _create_token(user_id, "chicosense-api", "access",
-                         settings.access_token_expire_minutes * 60, amr=["pwd", "otp"])
+                         settings.access_token_expire_minutes * 60, amr=["pwd", "otp"], ver=auth_version)
 
 
 def _create_token(user_id: UUID, audience: str, purpose: str, seconds: int, **claims) -> str:
@@ -48,30 +48,38 @@ def _create_token(user_id: UUID, audience: str, purpose: str, seconds: int, **cl
 
 
 def decode_access_token(token: str) -> UUID:
+    return decode_access_session(token)[0]
+
+
+def decode_access_session(token: str) -> tuple[UUID, int]:
     user_id, payload = _decode_token(token, "chicosense-api", "access")
     if payload.get("amr") != ["pwd", "otp"]:
         raise jwt.InvalidTokenError("MFA required")
-    return user_id
+    version = payload.get("ver", 0)
+    if type(version) is not int or version < 0:
+        raise jwt.InvalidTokenError("Invalid session version")
+    return user_id, version
 
 
 def mfa_password_binding(password_hash: str) -> str:
     return hmac.digest(_signing_key().encode(), ("mfa:" + password_hash).encode(), "sha256").hex()
 
 
-def create_mfa_token(user_id: UUID, step: str, password_hash: str) -> str:
+def create_mfa_token(user_id: UUID, step: str, password_hash: str, auth_version: int = 0) -> str:
     return _create_token(user_id, "chicosense-mfa", step, MFA_TOKEN_SECONDS,
-                         pwd_binding=mfa_password_binding(password_hash))
+                         pwd_binding=mfa_password_binding(password_hash), ver=auth_version)
 
 
-def decode_mfa_token(token: str, step: str) -> tuple[UUID, dict]:
+def decode_mfa_token(token: str, step: str | tuple[str, ...]) -> tuple[UUID, dict]:
     return _decode_token(token, "chicosense-mfa", step)
 
 
-def _decode_token(token: str, audience: str, purpose: str) -> tuple[UUID, dict]:
+def _decode_token(token: str, audience: str, purpose: str | tuple[str, ...]) -> tuple[UUID, dict]:
     payload = jwt.decode(token, _signing_key(), algorithms=["HS256"],
                          audience=audience, issuer="chicosense-api",
                          options={"require": ["sub", "iat", "exp", "iss", "aud", "type"]})
-    if payload["type"] != purpose:
+    purposes = (purpose,) if isinstance(purpose, str) else purpose
+    if payload["type"] not in purposes:
         raise jwt.InvalidTokenError("Invalid token type")
     try:
         return UUID(payload["sub"]), payload

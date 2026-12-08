@@ -54,6 +54,7 @@ def test_shared_thingspeak_client_masks_httpx_api_key_for_every_operation(caplog
 
 @pytest.fixture
 def integrated(world,monkeypatch):
+    from app.models.auth import AuthAttempt, MfaRecoveryEvent
     from app.models.logistica import Caixa
     from app.models.integracoes import LeituraExterna
     w=world
@@ -66,7 +67,7 @@ def integrated(world,monkeypatch):
     models=(Caixa,Medicao,LeituraExterna,FonteSessaoIoT,SincronizacaoIoT,RegistroSessaoIoT,
         __import__('app.models.historico_iot',fromlist=['OcorrenciaIoT']).OcorrenciaIoT,
         AnaliseEtileno,Alerta,Ocorrencia,ConfiguracaoAmbiental,AvaliacaoPreventiva,AlertaSessao,
-        EvidenciaPreventiva,DecisaoAlerta,IntervencaoSimulada,AcaoIntervencao)
+        EvidenciaPreventiva,DecisaoAlerta,IntervencaoSimulada,AcaoIntervencao,AuthAttempt,MfaRecoveryEvent)
     for model in models: model.__table__.create(w['db'].get_bind())
     for role in ('OPERADOR','GESTOR','CONSULTA'):
         w['users'][role].senha_hash=hash_password('ChicoSense-stage8-fixture-only!')

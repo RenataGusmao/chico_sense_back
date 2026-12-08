@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, SecretStr, Field
 
@@ -15,6 +16,23 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+
+
+class RecoveryCodesResponse(BaseModel):
+    recovery_batch_id: UUID
+    recovery_codes: list[str]
+
+
+class MfaActivationResponse(TokenResponse, RecoveryCodesResponse):
+    pass
+
+
+class RecoveryCodeRequest(BaseModel):
+    codigo: SecretStr = Field(min_length=22, max_length=22)
+
+
+class RecoveryAcknowledgement(BaseModel):
+    recovery_batch_id: UUID
 
 
 class MfaChallengeResponse(BaseModel):

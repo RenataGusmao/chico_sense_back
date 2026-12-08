@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Index, false, func, text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index, false, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,6 +40,11 @@ class Usuario(ModelBase, Base):
     mfa_last_counter: Mapped[int | None] = mapped_column(BigInteger)
     mfa_failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     mfa_attempts_reset_at: Mapped[int | None] = mapped_column(BigInteger)
+    auth_version: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    mfa_recovery_pending: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    mfa_recovery_hashes: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    mfa_recovery_batch: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    mfa_recovery_acknowledged: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
 
     perfil_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

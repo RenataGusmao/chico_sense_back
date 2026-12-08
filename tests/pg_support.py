@@ -13,7 +13,7 @@ from alembic.config import Config
 from scripts.pg_test_safety import validate_target, open_verified, verify_connection, UnsafeTestDatabase
 
 ROOT=Path(__file__).resolve().parents[1]
-HEAD='54205b922c9d'
+HEAD='20261207_0012_auth_recovery'
 
 
 class Database:
