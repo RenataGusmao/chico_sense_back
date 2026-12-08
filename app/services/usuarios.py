@@ -16,8 +16,8 @@ class UsuarioService:
         self.users = UsuarioRepository(db)
         self.profiles = PerfilRepository(db)
 
-    def get(self, user_id: UUID) -> Usuario:
-        user = self.users.get(user_id)
+    def get(self, user_id: UUID, *, for_update: bool = False) -> Usuario:
+        user = self.users.get_for_update(user_id) if for_update else self.users.get(user_id)
         if user is None:
             raise HTTPException(404, "Usuario nao encontrado.")
         return user
@@ -36,7 +36,7 @@ class UsuarioService:
         return user
 
     def update(self, user_id: UUID, data: UsuarioUpdate) -> Usuario:
-        user = self.get(user_id)
+        user = self.get(user_id, for_update=data.senha is not None)
         values = data.model_dump(exclude_unset=True, exclude={"senha"})
         if "email" in values:
             values["email"] = str(values["email"]).strip().lower()
@@ -48,6 +48,9 @@ class UsuarioService:
         for key, value in values.items():
             setattr(user, key, value)
         if data.senha is not None:
+            if not user.mfa_enabled:
+                # The previous password could have been used to retrieve this pending QR code.
+                user.mfa_secret = None
             user.senha_hash = hash_password(data.senha.get_secret_value())
         commit(self.db)
         self.db.refresh(user)

@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.security import decode_access_token, hash_password
 from app.modules.auth import service
 from app.modules.auth.mfa import load_totp, mfa_cipher
-from tests.test_auth_usuarios_empresas import PASSWORD, admin, client, db, new_user
+from tests.test_auth_usuarios_empresas import PASSWORD, admin, client, db, headers, new_user
 
 AUTH = "/api/v1/auth"
 
@@ -150,3 +150,40 @@ def test_invalid_encryption_key(client, admin, monkeypatch):
     response = client.post(AUTH + "/login", json={"email": admin.email, "senha": PASSWORD})
     assert response.status_code == 503
     assert "invalid-fernet-test-key" not in response.text
+
+
+def test_missing_encryption_key(client, admin, monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", None)
+    response = client.post(AUTH + "/login", json={"email": admin.email, "senha": PASSWORD})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Criptografia do MFA indisponivel."}
+
+
+@pytest.mark.parametrize("enrolled", [False, True])
+def test_password_reset_only_invalidates_pending_enrollment(client, admin, db, clock, enrolled):
+    user = new_user(db)
+    challenge = bearer(login(client, user)["mfa_token"])
+    _, totp = setup(client, user, challenge)
+    previous_secret = user.mfa_secret
+    if enrolled:
+        assert post_code(client, "activate", challenge, totp.at(clock[0])).status_code == 200
+
+    new_password = "a-different-test-password"
+    response = client.patch(f"/api/v1/usuarios/{user.id}", headers=headers(admin), json={"senha": new_password})
+    assert response.status_code == 200
+    assert client.post(AUTH + "/mfa/setup", headers=challenge).status_code == 401
+    assert client.post(AUTH + "/login", json={"email": user.email, "senha": PASSWORD}).status_code == 401
+
+    pending = client.post(AUTH + "/login", json={"email": user.email, "senha": new_password}).json()
+    challenge = bearer(pending["mfa_token"])
+    if enrolled:
+        assert user.mfa_secret == previous_secret
+        assert pending["next_step"] == "mfa_verify"
+        clock[0] += timedelta(seconds=30)
+        assert post_code(client, "verify", challenge, totp.at(clock[0])).status_code == 200
+    else:
+        assert user.mfa_secret is None
+        assert pending["next_step"] == "mfa_setup"
+        assert post_code(client, "activate", challenge, totp.at(clock[0])).status_code == 409
+        _, replacement = setup(client, user, challenge)
+        assert replacement.secret != totp.secret
